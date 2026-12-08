@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.vercel/
+.output/
+.env
+.env.*
+*.log
+screenshots/
