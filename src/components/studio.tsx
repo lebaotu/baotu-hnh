@@ -2,8 +2,11 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   BookOpenCheck,
   Copy,
+  Eye,
+  FileDown,
   FilePen,
   Play,
+  Printer,
   RefreshCw,
   ScrollText,
   Stamp,
@@ -121,6 +124,8 @@ export function Studio() {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const [preview, setPreview] = useState(false);
+  const [printQueued, setPrintQueued] = useState(false);
 
   useEffect(() => {
     setPrefs(loadPrefs());
@@ -136,6 +141,15 @@ export function Studio() {
     () => buildExam(FAMILIES, { seed: prefs.seed, sourceId: prefs.sourceId, mode: prefs.mode }),
     [prefs.seed, prefs.sourceId, prefs.mode],
   );
+
+  useEffect(() => {
+    if (!printQueued || prefs.view !== "soan") return;
+    const timer = window.setTimeout(() => {
+      window.print();
+      setPrintQueued(false);
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [printQueued, prefs.view, exam.id]);
 
   const active = Math.min(prefs.active, Math.max(0, exam.problems.length - 1));
   const problem = exam.problems[active];
@@ -229,50 +243,72 @@ export function Studio() {
     }
   }
 
-  function downloadPaper() {
-    const lines: string[] = [];
-    lines.push(`HỘI THI TIN HỌC TRẺ — BẢNG A TIỂU HỌC`);
-    lines.push(exam.headline);
-    lines.push(`Mã đề ${exam.id} · ${exam.minutes} phút · ${prefs.mode === "goc" ? "Bám ví dụ gốc" : "Biến thể số liệu"}`);
-    lines.push("");
-    exam.problems.forEach((p, i) => {
-      lines.push(`Bài ${i + 1}. ${p.title} (${p.diem} điểm) — ${p.source}`);
-      lines.push(`Tệp: ${p.fileName}`);
-      p.paragraphs.forEach((para) => lines.push(para));
-      lines.push(`Dữ liệu vào: ${p.inputFormat}`);
-      lines.push(`Dữ liệu ra: ${p.outputFormat}`);
-      p.samples.forEach((s, k) => {
-        lines.push(`Ví dụ ${k + 1}`);
-        lines.push("Input:");
-        lines.push(s.input);
-        lines.push("Output:");
-        lines.push(s.output);
-        if (s.explain) lines.push(`Giải thích: ${s.explain}`);
-      });
-      lines.push(`Subtest 40%: ${p.sub40Note}`);
-      lines.push(`Subtest 60%: ${p.sub60Note}`);
-      lines.push("");
-    });
-    const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+  function paperHtml() {
+    const esc = (s: string) =>
+      s.replace(/&/g, "&").replace(/</g, "<").replace(/>/g, ">");
+    const blocks = exam.problems
+      .map((p, i) => {
+        const samples = p.samples
+          .map(
+            (s, k) =>
+              `<h4>Ví dụ ${k + 1}</h4><p><b>Vào</b></p><pre>${esc(s.input)}</pre><p><b>Ra</b></p><pre>${esc(s.output)}</pre>${s.explain ? `<p><i>${esc(s.explain)}</i></p>` : ""}`,
+          )
+          .join("");
+        return `<h2>Bài ${i + 1}. ${esc(p.title)} (${esc(p.diem)} điểm)</h2>
+<p>${esc(p.source)} · Tệp ${esc(p.fileName)}</p>
+${p.paragraphs.map((para) => `<p>${esc(para)}</p>`).join("")}
+<p><b>Dữ liệu vào:</b> ${esc(p.inputFormat)}</p>
+<p><b>Dữ liệu ra:</b> ${esc(p.outputFormat)}</p>
+${samples}
+<p><b>Subtest 40%:</b> ${esc(p.sub40Note)}</p>
+<p><b>Subtest 60%:</b> ${esc(p.sub60Note)}</p>`;
+      })
+      .join("<hr>");
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(exam.id)}</title>
+<style>
+body{font-family:"Times New Roman",serif;font-size:13pt;color:#1a2744;margin:28px}
+h1{font-size:16pt;text-align:center;color:#1d4e9c;margin:0}
+h2{font-size:14pt;color:#1d4e9c}
+.center{text-align:center}
+.red{color:#c4232b;font-weight:700}
+pre{font-family:Consolas,monospace;white-space:pre-wrap;background:#f3f6fb;padding:8px}
+</style></head><body>
+<p class="center"><b>TRƯỜNG TIỂU HỌC HUỲNH NGỌC HUỆ</b><br><span class="red">P. THANH KHÊ — TP. ĐÀ NẴNG</span></p>
+<h1>HỘI THI TIN HỌC TRẺ — BẢNG A TIỂU HỌC</h1>
+<p class="center">${esc(exam.headline)}<br>Mã đề ${esc(exam.id)} · ${exam.minutes} phút · ${prefs.mode === "goc" ? "Bám ví dụ gốc" : "Biến thể số liệu"}</p>
+<p class="center">Tác giả: Lê Bảo Tú · Giáo viên Tin học</p>
+<hr>${blocks}</body></html>`;
+  }
+
+  function downloadWord() {
+    const blob = new Blob(["\ufeff", paperHtml()], { type: "application/msword" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${exam.id}.txt`;
+    a.download = `${exam.id}.doc`;
     a.click();
     URL.revokeObjectURL(url);
   }
 
+  function printPdf() {
+    setPreview(true);
+    patch({ view: "soan" });
+    setPrintQueued(true);
+  }
+
   return (
     <div className="min-h-screen">
-      <header className="border-b border-line bg-card">
+      <header className="no-print border-b-4 border-gold bg-card">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-4 px-4 py-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-md border-2 border-seal bg-sealsoft text-sm font-bold tracking-wide text-seal">
-            THT
-          </div>
+          <img
+            src="/logo-hnh.jpg"
+            alt="Logo Trường Tiểu học Huỳnh Ngọc Huệ"
+            className="h-16 w-16 rounded-full border-2 border-navy object-cover"
+          />
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold uppercase tracking-widest text-seal">Năm học 2025–2026</p>
-            <h1 className="text-xl font-semibold text-ink sm:text-2xl">Phòng soạn đề Tin học trẻ</h1>
-            <p className="text-sm text-muted">Bảng A · Khối tiểu học · Chấm subtest 40% và 60%</p>
+            <p className="text-xs font-semibold uppercase tracking-widest text-navy">Trường Tiểu học Huỳnh Ngọc Huệ</p>
+            <h1 className="text-xl font-semibold text-ink sm:text-2xl">Soạn đề Tin học trẻ — Bảng A</h1>
+            <p className="text-sm text-seal">P. Thanh Khê — TP. Đà Nẵng · Năm học 2025–2026</p>
           </div>
           <div className="text-right">
             <p className="font-mono text-sm text-ink">{exam.id}</p>
@@ -298,6 +334,7 @@ export function Studio() {
             exam={exam}
             mode={prefs.mode}
             sourceId={prefs.sourceId}
+            preview={preview}
             onSource={(sourceId) => {
               setGrades({});
               patch({ sourceId, active: 0, seed: prefs.seed });
@@ -312,7 +349,10 @@ export function Studio() {
               patch({ seed: seed || 1, active: 0 });
             }}
             onEnter={() => patch({ view: "cham", active: 0 })}
-            onDownload={downloadPaper}
+            onPreview={() => setPreview(true)}
+            onClosePreview={() => setPreview(false)}
+            onPrint={printPdf}
+            onWord={downloadWord}
           />
         ) : null}
 
@@ -377,8 +417,8 @@ function Tab({
     <button
       type="button"
       onClick={onClick}
-      className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-full px-4 text-sm font-medium ${
-        on ? "bg-ink text-sealink" : "bg-paper text-ink"
+      className={`pick inline-flex h-11 shrink-0 items-center gap-2 rounded-full px-4 text-sm font-medium ${
+        on ? "pick-on" : "bg-card text-ink"
       }`}
     >
       {icon}
@@ -391,26 +431,38 @@ function Compose({
   exam,
   mode,
   sourceId,
+  preview,
   onSource,
   onMode,
   onReshuffle,
   onEnter,
-  onDownload,
+  onPreview,
+  onClosePreview,
+  onPrint,
+  onWord,
 }: {
   exam: Exam;
   mode: Mode;
   sourceId: string;
+  preview: boolean;
   onSource: (id: string) => void;
   onMode: (mode: Mode) => void;
   onReshuffle: () => void;
   onEnter: () => void;
-  onDownload: () => void;
+  onPreview: () => void;
+  onClosePreview: () => void;
+  onPrint: () => void;
+  onWord: () => void;
 }) {
   return (
-    <div className="grid gap-6 lg:grid-cols-[17rem_1fr]">
-      <aside className="space-y-4">
+    <div className={preview ? "grid gap-4" : "grid gap-6 lg:grid-cols-[17rem_1fr]"}>
+      <aside className={`no-print space-y-4 ${preview ? "hidden" : ""}`}>
         <section className="rounded-card border border-line bg-card p-4">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Nguồn đề</h2>
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-navy">1. Thông tin đề</h2>
+          <p className="mt-2 text-sm text-muted">Chọn nguồn đề mẫu năm 2025–2026, rồi chọn cách ra số.</p>
+        </section>
+        <section className="rounded-card border border-line bg-card p-4">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-navy">2. Nguồn đề</h2>
           <div className="mt-3 grid gap-2">
             <Choice on={sourceId === "tron"} onClick={() => onSource("tron")}>
               Trộn năm nguồn
@@ -423,7 +475,7 @@ function Compose({
           </div>
         </section>
         <section className="rounded-card border border-line bg-card p-4">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Cách ra số</h2>
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-navy">3. Cách ra số</h2>
           <div className="mt-3 grid gap-2">
             <Choice on={mode === "goc"} onClick={() => onMode("goc")}>
               Bám ví dụ gốc
@@ -433,90 +485,114 @@ function Compose({
             </Choice>
           </div>
           <p className="mt-3 text-sm text-muted">
-            Ví dụ gốc giữ mẫu trong đề chính thức. Biến thể đổi số, vẫn đúng dạng bài. Test ẩn luôn được sinh mới theo mã đề.
+            Ví dụ gốc giữ mẫu trong đề chính thức. Biến thể đổi số, vẫn đúng dạng bài.
           </p>
         </section>
       </aside>
 
-      <article className="border-2 border-ink bg-card p-1">
-        <div className="border border-ink px-4 py-5 sm:px-8">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-muted">Đề chính thức · luyện tập</p>
-              <h2 className="mt-1 text-2xl font-semibold">Đề thi bảng A — khối tiểu học</h2>
-              <p className="mt-1 text-sm text-muted">
-                {exam.headline} · {exam.minutes} phút · mã {exam.id}
-              </p>
-            </div>
-            <div className="flex h-20 w-20 rotate-[-8deg] items-center justify-center rounded-full border-2 border-seal text-center text-xs font-semibold uppercase leading-tight text-seal">
-              Đề
-              <br />
-              chính
-              <br />
-              thức
-            </div>
-          </div>
-
-          <ol className="mt-6 divide-y divide-line border-y border-line">
-            {exam.problems.map((p, i) => (
-              <li key={p.key} className="flex flex-wrap items-baseline justify-between gap-2 py-3">
-                <div>
-                  <p className="font-medium">
-                    Bài {i + 1}. {p.title}
-                  </p>
-                  <p className="text-sm text-muted">
-                    {p.source} · {p.fileName}
-                  </p>
-                </div>
-                <p className="font-mono text-sm tabular-nums text-ink">{p.diem} điểm</p>
-              </li>
-            ))}
-          </ol>
-
-          <div className="mt-5 grid gap-3 text-sm sm:grid-cols-2">
-            <div className="rounded-md bg-sealsoft px-3 py-3 text-ink">
-              <p className="font-semibold">Subtest 40%</p>
-              <p className="mt-1 text-muted">Ràng buộc nhỏ. Lời giải thẳng cũng có thể qua.</p>
-            </div>
-            <div className="rounded-md bg-mosssoft px-3 py-3 text-ink">
-              <p className="font-semibold text-moss">Subtest 60%</p>
-              <p className="mt-1 text-muted">Ràng buộc lớn. Cần đúng công thức hoặc thuật toán.</p>
-            </div>
-          </div>
-
-          <div className="mt-6 space-y-5">
-            {exam.problems.map((p, i) => (
-              <ProblemSheet key={p.key} index={i} problem={p} />
-            ))}
-          </div>
-
-          <div className="mt-6 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={onEnter}
-              className="inline-flex h-11 items-center gap-2 rounded-full bg-seal px-4 text-sm font-semibold text-sealink"
-            >
-              <Stamp size={16} />
-              Vào phòng chấm
-            </button>
-            <button
-              type="button"
-              onClick={onReshuffle}
-              className="inline-flex h-11 items-center gap-2 rounded-full border border-line bg-card px-4 text-sm font-medium"
-            >
-              <RefreshCw size={16} />
-              Soạn mã đề khác
-            </button>
-            <button
-              type="button"
-              onClick={onDownload}
-              className="inline-flex h-11 items-center gap-2 rounded-full border border-line bg-card px-4 text-sm font-medium"
-            >
-              Tải đề .txt
-            </button>
-          </div>
+      <div className="space-y-4">
+        <div className="no-print flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={preview ? onClosePreview : onPreview}
+            className="pick inline-flex h-11 items-center gap-2 rounded-full bg-navy px-4 text-sm font-semibold text-sealink"
+          >
+            <Eye size={16} />
+            {preview ? "Đóng xem trước" : "Xem trước đề"}
+          </button>
+          <button
+            type="button"
+            onClick={onPrint}
+            className="pick inline-flex h-11 items-center gap-2 rounded-full bg-seal px-4 text-sm font-semibold text-sealink"
+          >
+            <Printer size={16} />
+            In / Lưu PDF
+          </button>
+          <button
+            type="button"
+            onClick={onWord}
+            className="pick inline-flex h-11 items-center gap-2 rounded-full border border-line bg-card px-4 text-sm font-medium"
+          >
+            <FileDown size={16} />
+            Tải Word
+          </button>
+          <button
+            type="button"
+            onClick={onReshuffle}
+            className="pick inline-flex h-11 items-center gap-2 rounded-full border border-line bg-card px-4 text-sm font-medium"
+          >
+            <RefreshCw size={16} />
+            Soạn mã đề khác
+          </button>
+          <button
+            type="button"
+            onClick={onEnter}
+            className="pick inline-flex h-11 items-center gap-2 rounded-full border border-line bg-card px-4 text-sm font-medium"
+          >
+            <Stamp size={16} />
+            Vào phòng chấm
+          </button>
         </div>
-      </article>
+        <p className="no-print text-xs text-muted">
+          In / Lưu PDF mở hộp thoại in của trình duyệt. Chọn “Lưu dưới dạng PDF” và tắt đầu trang, chân trang.
+        </p>
+
+        <article id="de-in" className="border-2 border-navy bg-card p-1 shadow-sm">
+          <div className="border border-navy px-4 py-5 sm:px-8">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
+              <div className="flex items-center gap-3">
+                <img src="/logo-hnh.jpg" alt="" className="h-14 w-14 rounded-full border border-navy object-cover" />
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-widest text-navy">Trường Tiểu học Huỳnh Ngọc Huệ</p>
+                  <p className="text-sm font-semibold text-seal">P. Thanh Khê — TP. Đà Nẵng</p>
+                </div>
+              </div>
+              <div className="text-right text-sm">
+                <p className="font-semibold text-navy">Hội thi Tin học trẻ</p>
+                <p className="text-muted">Bảng A · Tiểu học · {exam.minutes} phút</p>
+              </div>
+            </div>
+            <h2 className="mt-4 text-center text-2xl font-semibold text-navy">Đề thi bảng A — khối tiểu học</h2>
+            <p className="mt-1 text-center text-sm text-muted">
+              {exam.headline} · mã {exam.id} · {mode === "goc" ? "bám ví dụ gốc" : "biến thể số liệu"}
+            </p>
+            <p className="mt-1 text-center text-xs text-muted">Tác giả: Lê Bảo Tú · Giáo viên Tin học</p>
+
+            <ol className="mt-6 divide-y divide-line border-y border-line">
+              {exam.problems.map((p, i) => (
+                <li key={p.key} className="flex flex-wrap items-baseline justify-between gap-2 py-3">
+                  <div>
+                    <p className="font-medium">
+                      Bài {i + 1}. {p.title}
+                    </p>
+                    <p className="text-sm text-muted">
+                      {p.source} · {p.fileName}
+                    </p>
+                  </div>
+                  <p className="font-mono text-sm tabular-nums text-ink">{p.diem} điểm</p>
+                </li>
+              ))}
+            </ol>
+
+            <div className="mt-5 grid gap-3 text-sm sm:grid-cols-2">
+              <div className="rounded-md bg-sealsoft px-3 py-3">
+                <p className="font-semibold text-seal">Subtest 40%</p>
+                <p className="mt-1 text-muted">Ràng buộc nhỏ. Đúng cả nhóm mới nhận 40 điểm.</p>
+              </div>
+              <div className="rounded-md bg-navysoft px-3 py-3">
+                <p className="font-semibold text-navy">Subtest 60%</p>
+                <p className="mt-1 text-muted">Ràng buộc lớn. Đúng cả nhóm mới nhận 60 điểm.</p>
+              </div>
+            </div>
+
+            <div className="mt-6 space-y-5">
+              {exam.problems.map((p, i) => (
+                <ProblemSheet key={p.key} index={i} problem={p} />
+              ))}
+            </div>
+          </div>
+        </article>
+      </div>
     </div>
   );
 }
@@ -580,7 +656,7 @@ function Choice({ children, on, onClick }: { children: string; on: boolean; onCl
     <button
       type="button"
       onClick={onClick}
-      className={`h-11 rounded-md px-3 text-left text-sm ${on ? "bg-ink text-sealink" : "bg-paper text-ink"}`}
+      className={`pick h-11 rounded-md px-3 text-left text-sm ${on ? "pick-on" : "bg-card text-ink"}`}
     >
       {children}
     </button>
@@ -654,8 +730,8 @@ function Solve({
                 key={p.key}
                 type="button"
                 onClick={() => onPick(i)}
-                className={`rounded-md border px-3 py-3 text-left ${
-                  i === active ? "border-ink bg-card" : "border-line bg-paper"
+                className={`pick rounded-md px-3 py-3 text-left ${
+                  i === active ? "pick-on" : "bg-card text-ink"
                 }`}
               >
                 <span className="block text-sm font-medium">
@@ -814,7 +890,7 @@ function Action({
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className="inline-flex h-11 items-center gap-2 rounded-full border border-line bg-card px-4 text-sm font-medium disabled:opacity-50"
+      className="pick inline-flex h-11 items-center gap-2 rounded-full border border-line bg-card px-4 text-sm font-medium disabled:opacity-50"
     >
       {children}
     </button>
@@ -911,8 +987,8 @@ function Answer({
             key={p.key}
             type="button"
             onClick={() => onPick(i)}
-            className={`rounded-md border px-3 py-3 text-left text-sm ${
-              i === active ? "border-ink bg-card font-medium" : "border-line bg-paper"
+            className={`pick rounded-md px-3 py-3 text-left text-sm ${
+              i === active ? "pick-on" : "bg-card text-ink"
             }`}
           >
             Bài {i + 1}. {p.title}
